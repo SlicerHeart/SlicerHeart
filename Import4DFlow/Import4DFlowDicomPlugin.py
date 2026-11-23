@@ -318,8 +318,10 @@ class Import4DFlowDicomPluginClass(DICOMPlugin):
         # Show the acquisition as the volume sequence import of the DICOM module does: the magnitude images in the slice
         # views (the input flow field is not shown as a volume), the velocity as acquired as glyphs (if the vector field
         # display node is available in this Slicer version), and the sequence browser of the acquisition in the toolbar
-        if hasattr(slicer, "vtkMRMLVectorFieldDisplayNode"):
+        if logic.isVectorFieldDisplayAvailable():
             logic.setFlowFieldVisualizationToDefault(inputFlowFieldNode)
+        else:
+            logging.warning(logic.vectorFieldDisplayNotAvailableMessage())
         appLogic = slicer.app.applicationLogic()
         selectionNode = appLogic.GetSelectionNode()
         selectionNode.SetReferenceActiveVolumeID(magnitudeVolumeNode.GetID())

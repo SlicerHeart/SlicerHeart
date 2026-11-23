@@ -687,6 +687,9 @@ class Import4DFlowWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         displayNode = self.logic.getFlowFieldDisplayNode(flowFieldNode)
         if not displayNode:
             # Flow vectors have never been shown for this flow field
+            if not self.logic.isFlowFieldStoredInTransform(flowFieldNode) and not self.logic.isVectorFieldDisplayAvailable():
+                slicer.util.warningDisplay(self.logic.vectorFieldDisplayNotAvailableMessage(), windowTitle="Show flow field")
+                return
             self.logic.setFlowFieldVisualizationToDefault(flowFieldNode)
             return
         displayNode.SetVisibility(not displayNode.GetVisibility())
@@ -1086,6 +1089,24 @@ class Import4DFlowLogic(ScriptedLoadableModuleLogic):
         return flowFieldNode.IsA("vtkMRMLTransformNode")
 
     @staticmethod
+    def isVectorFieldDisplayAvailable() -> bool:
+        """Flow vectors of a vector volume flow field are shown by the vector field display node of the VectorFields
+        extension (available for Slicer 5.13 and later). The node class must be registered in the scene (the Python
+        class may be importable while the module that registers it is not loaded)."""
+        return bool(slicer.mrmlScene.IsNodeClassRegistered("vtkMRMLVectorFieldDisplayNode"))
+
+    @staticmethod
+    def vectorFieldDisplayNotAvailableMessage() -> str:
+        """Message explaining why flow vectors of a vector volume flow field are not shown and how to show them."""
+        message = "Flow vectors of a vector volume flow field cannot be shown as glyphs, because the VectorFields extension is not installed."
+        if slicer.app.majorVersion * 100 + slicer.app.minorVersion >= 513:
+            message += " Install the VectorFields extension using the Extensions Manager and restart the application to show the flow vectors."
+        else:
+            message += " The VectorFields extension requires Slicer 5.13 or later."
+        message += " The flow field can still be processed, analyzed, exported and shown as a volume."
+        return message
+
+    @staticmethod
     def getFlowFieldDisplayNode(flowFieldNode):
         """Get the display node that shows the flow vectors: the transform display node of a transform,
         or the vector field display node of a vector volume (the vector volume may have other display nodes, too).
@@ -1480,9 +1501,8 @@ class Import4DFlowLogic(ScriptedLoadableModuleLogic):
             displayNode.SetGlyphScalePercent(500)
             displayNode.SetAndObserveRegionNode(magnitudeVolumeNode)
         else:
-            if not hasattr(slicer, "vtkMRMLVectorFieldDisplayNode"):
-                logging.warning("Flow vectors of a vector volume flow field cannot be displayed in this Slicer version"
-                                " (vector field display node is not available). The flow field is still computed and can be shown as a volume.")
+            if not self.isVectorFieldDisplayAvailable():
+                logging.warning(self.vectorFieldDisplayNotAvailableMessage())
                 return
             # Vector volume display node for showing the volume in slice views, vector field display node for the glyphs
             flowFieldNode.CreateDefaultDisplayNodes()
@@ -1492,20 +1512,11 @@ class Import4DFlowLogic(ScriptedLoadableModuleLogic):
             displayNode.SetThresholdRange(50.0 / unitToMmPerSec, 100000.0 / unitToMmPerSec)  # hide glyphs where there is no flow (below 5 cm/s)
             displayNode.SetThresholdEnabled(True)
             displayNode.SetGlyphDiameterAbsolute(True)
-            if hasattr(displayNode, "SetSamplingSpacing"):
-                # Current vector field display node API
-                displayNode.SetSamplingPattern(slicer.vtkMRMLVectorFieldDisplayNode.SamplingPatternRegular)
-                displayNode.SetSamplingSpacing(5.0)  # sparse glyphs: fast update when replaying the sequence
-                displayNode.SetGlyphDiameter(0.8)
-                displayNode.SetGlyphScaleFactor(5.0 * unitToMmPerSec / 1000.0)  # 5 mm long glyph for 1 m/s
-                displayNode.SetAndObserveSamplingRegionNode(magnitudeVolumeNode)
-            else:
-                # Earlier vector field display node API
-                displayNode.SetMaskingMode(slicer.vtkMRMLVectorFieldDisplayNode.MaskingModeFixedSpacing)
-                displayNode.SetEffectiveSamplingSpacingMm(5.0)
-                displayNode.SetGlyphDiameterMm(0.8)
-                displayNode.SetScaleFactor(5.0 * unitToMmPerSec / 1000.0)
-                displayNode.SetAndObserveRegionNode(magnitudeVolumeNode)
+            displayNode.SetGlyphDiameter(0.8)
+            displayNode.SetSamplingPattern(slicer.vtkMRMLVectorFieldDisplayNode.SamplingPatternRegular)
+            displayNode.SetSamplingDistance(5.0)  # sparse glyphs: fast update when replaying the sequence
+            displayNode.SetGlyphScaleFactor(5.0 * unitToMmPerSec / 1000.0)  # 5 mm long glyph for 1 m/s
+            displayNode.SetAndObserveSamplingRegionNode(magnitudeVolumeNode)
 
         displayNode.SetVisibility(True)
         displayNode.SetVisibility2D(True)
@@ -3155,7 +3166,7 @@ class Import4DFlowTest(ScriptedLoadableModuleTest):
             self.delayDisplay("Show flow field")
             logic.setFlowFieldVisualizationToDefault(flowFieldNode)
             displayNode = logic.getFlowFieldDisplayNode(flowFieldNode)
-            if hasattr(slicer, "vtkMRMLVectorFieldDisplayNode"):
+            if logic.isVectorFieldDisplayAvailable():
                 self.assertIsNotNone(displayNode)
                 self.assertTrue(displayNode.IsA("vtkMRMLVectorFieldDisplayNode"))
                 self.assertTrue(displayNode.GetVisibility())

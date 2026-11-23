@@ -188,9 +188,10 @@ case export, which use the velocity as acquired, are not available for it.
 ### Adjust flow field visualization settings
 
 The flow vectors of a flow field stored as a vector volume are shown as glyphs by a vector field display node, whose
-visualization settings are available in the `Volumes` module. The vector field display node is not yet included in 3D
-Slicer releases: in Slicer versions without it, the flow field can be processed, analyzed and exported, and its velocity
-components and magnitude can be shown in slice views, but the flow vectors are not shown as glyphs. Flow fields stored as
+visualization settings are available in the `Vector Field Rendering` module. The vector field display node is provided by
+the [VectorFields extension](https://github.com/Slicer/SlicerVectorFields), which is available for Slicer 5.13 and later:
+install it using the Extensions Manager. Without it, the flow field can be processed, analyzed and exported, and its
+velocity components and magnitude can be shown in slice views, but the flow vectors are not shown as glyphs. Flow fields stored as
 grid transforms (earlier versions of the module) are shown by the transform display node, whose settings are available in
 the `Transforms` module's `Display` section.
 

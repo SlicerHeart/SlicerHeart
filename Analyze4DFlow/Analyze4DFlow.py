@@ -1469,7 +1469,7 @@ class Analyze4DFlowLogic(ScriptedLoadableModuleLogic):
                 if sourceDisplayNode.IsA("vtkMRMLTransformDisplayNode") or sourceDisplayNode.IsA("vtkMRMLVectorFieldDisplayNode"):
                     # Copy the glyph display node's region references too (CopyContent does not copy node references).
                     # Transform display node uses "region", vector field display node uses "samplingRegion"
-                    # (or "region" in earlier Slicer versions) and "maskingRegion" reference role.
+                    # and "maskingRegion" reference role.
                     for referenceRole in ["region", "samplingRegion", "maskingRegion"]:
                         regionNodeID = sourceDisplayNode.GetNodeReferenceID(referenceRole)
                         if regionNodeID:

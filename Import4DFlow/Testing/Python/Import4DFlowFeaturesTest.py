@@ -699,8 +699,7 @@ class Import4DFlowFeaturesTest(FlowTestingUtils.FeatureTestCase):
                 if flowFieldNode.GetNthDisplayNode(i).IsA("vtkMRMLTransformDisplayNode") or flowFieldNode.GetNthDisplayNode(i).IsA("vtkMRMLVectorFieldDisplayNode")]
             self.report.checkEqual(f"[{storage}] Number of glyph display nodes after repeated calls", len(glyphDisplayNodes), 1)
             self.report.checkTrue(f"[{storage}] Visible in slice views", displayNode.GetVisibility() and displayNode.GetVisibility2D())
-            # Transform display node and earlier vector field display node: "region", current vector field display node: "samplingRegion"
-            regionNode = displayNode.GetSamplingRegionNode() if hasattr(displayNode, "GetSamplingRegionNode") else displayNode.GetRegionNode()
+            regionNode = displayNode.GetRegionNode() if storeInTransform else displayNode.GetSamplingRegionNode()
             self.report.checkTrue(f"[{storage}] Region is the magnitude volume", regionNode == inputFlowFieldNode.GetNodeReference("magnitudeVolume"))
             colorNode = displayNode.GetColorNode()
             self.report.checkEqual(f"[{storage}] Color node category", colorNode.GetAttribute("Category") if colorNode else None, "Flow")
@@ -715,8 +714,7 @@ class Import4DFlowFeaturesTest(FlowTestingUtils.FeatureTestCase):
             else:
                 self.report.checkEqual(f"[{storage}] Scalar range uses color node range", displayNode.GetScalarRangeFlag(),
                     slicer.vtkMRMLDisplayNode.UseColorNodeScalarRange)
-                samplingSpacing = displayNode.GetSamplingSpacing() if hasattr(displayNode, "GetSamplingSpacing") else displayNode.GetEffectiveSamplingSpacingMm()
-                self.report.checkClose(f"[{storage}] Glyph sampling spacing (sparse for fast replay)", samplingSpacing, 5.0, atol=1e-6, unit="mm")
+                self.report.checkClose(f"[{storage}] Glyph sampling distance (sparse for fast replay)", displayNode.GetSamplingDistance(), 5.0, atol=1e-6, unit="mm")
             self.showFlowFieldAtFrame(flowFieldNode, peakFrame, phantom)
             self.report.screenshot(f"Default flow field visualization ({storage}) at peak systole")
 

@@ -179,8 +179,8 @@ def voxelValueUnitsKeptInSequence():
 
 
 def isVectorFieldDisplayAvailable():
-    """Vector field display node (glyph display of vector volumes) is only available in recent Slicer versions."""
-    return hasattr(slicer, "vtkMRMLVectorFieldDisplayNode")
+    """Vector field display node (glyph display of vector volumes) is provided by the VectorFields extension."""
+    return bool(slicer.mrmlScene.IsNodeClassRegistered("vtkMRMLVectorFieldDisplayNode"))
 
 
 #
