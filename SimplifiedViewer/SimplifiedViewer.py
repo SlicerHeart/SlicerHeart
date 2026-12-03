@@ -244,7 +244,8 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.dicomBrowserButton.setToolTip("Open DICOM browser")
         self.dicomBrowserButton.checkable = True
         self.dicomBrowserButton.connect('clicked(bool)', self.toggleDicomBrowser)
-        topLeftButtons.append(self.dicomBrowserButton)
+        if self.dicomVisualBrowser:
+            topLeftButtons.append(self.dicomBrowserButton)
 
         self.svToggleButton = qt.QToolButton()
         self.svToggleButton.setToolTip("Toggle scene views panel")
@@ -420,6 +421,18 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """
         Setup the DICOM browser widget and view factory.
         """
+        layoutManager = slicer.app.layoutManager()
+        layoutManager.layoutChanged.connect(self.onLayoutChanged)
+        layoutNode = layoutManager.layoutLogic().GetLayoutNode()
+        self.previousViewArrangement = layoutNode.GetViewArrangement()
+
+        self.dicomVisualBrowser = None
+        self.dicomLayout = None
+        if not hasattr(ctk, "ctkDICOMVisualBrowserWidget"):
+            # The DICOM browser widget is not available (for example, because the application is running on the web):
+            # the button that opens the DICOM browser is not shown.
+            return
+
         self.dicomVisualBrowser = ctk.ctkDICOMVisualBrowserWidget()
         for groupBoxName in ["ActionsCollapsibleGroupBox", "AdvancedCollapsibleGroupBox"]:
             groupBox = self.dicomVisualBrowser.findChild(ctk.ctkCollapsibleGroupBox, groupBoxName)
@@ -448,10 +461,7 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.viewFactory = slicer.qSlicerSingletonViewFactory()
         self.viewFactory.setTagName("visualdicombrowser")
         self.viewFactory.setWidget(self.dicomWidget)
-        if slicer.app.layoutManager() is not None:
-            slicer.app.layoutManager().registerViewFactory(self.viewFactory)
-        layoutManager = slicer.app.layoutManager()
-        layoutManager.layoutChanged.connect(self.onLayoutChanged)
+        layoutManager.registerViewFactory(self.viewFactory)
         layout = (
             '<layout type="horizontal">'
             " <item>"
@@ -459,10 +469,8 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             " </item>"
             "</layout>"
         )
-        layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
         self.dicomLayout = slicer.vtkMRMLLayoutNode.SlicerLayoutUserView + slicer.vtkMRMLLayoutNode.SlicerLayoutDicomBrowserView
         layoutNode.AddLayoutDescription(self.dicomLayout, layout)
-        self.previousViewArrangement = layoutNode.GetViewArrangement()
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
@@ -652,6 +660,9 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """
         Toggle the DICOM browser visibility.
         """
+        if self.dicomLayout is None:
+            # DICOM browser is not available
+            return
         if visible:
             self.previousViewArrangement = slicer.app.layoutManager().layoutLogic().GetLayoutNode().GetViewArrangement()
             slicer.app.layoutManager().setLayout(self.dicomLayout)
