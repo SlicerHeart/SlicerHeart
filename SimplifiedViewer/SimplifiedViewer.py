@@ -1412,7 +1412,352 @@ class SimplifiedViewerTest(ScriptedLoadableModuleTest):
     def setUp(self):
         """Do whatever is needed to reset the state - typically a scene clear will be enough."""
         slicer.mrmlScene.Clear()
+        # The tests use the module through its widget, as the user does
+        slicer.util.selectModule("SimplifiedViewer")
+        self.widget = slicer.modules.simplifiedviewer.widgetRepresentation().self()
+        self.logic = self.widget.logic
+        self.parameterNode = self.logic.getParameterNode()
+        # Start from the simplified interface, with the side panels closed
+        self.widget.svToggleButton.checked = False
+        self.widget.measurementsToggleButton.checked = False
+        self.widget.setFull3DSlicerInterfaceVisible(False)
+        slicer.app.processEvents()
 
     def runTest(self):
         """Run as few or as many tests as needed here."""
-        self.setUp()
+        slicer.util.selectModule("SimplifiedViewer")
+        widget = slicer.modules.simplifiedviewer.widgetRepresentation().self()
+        # The tests switch between the simplified and the full interface and change the view layout:
+        # they are restored at the end
+        fullInterfaceVisible = widget.getFull3DSlicerInterfaceVisible()
+        layout = slicer.app.layoutManager().layout
+        try:
+            self.setUp()
+            self.test_SimplifiedAndFullInterface()
+            self.setUp()
+            self.test_ViewLayouts()
+            self.setUp()
+            self.test_CrosshairAndSliceIntersections()
+            self.setUp()
+            self.test_Measurements()
+            self.setUp()
+            self.test_SequenceBrowser()
+            self.setUp()
+            self.test_Clipping()
+            self.setUp()
+            self.test_SceneViews()
+        finally:
+            slicer.mrmlScene.Clear()
+            slicer.app.layoutManager().setLayout(layout)
+            widget.setFull3DSlicerInterfaceVisible(fullInterfaceVisible)
+        self.delayDisplay("Test passed")
+
+    def test_SimplifiedAndFullInterface(self):
+        """The simplified interface has the buttons of the viewer over the views and in each view,
+        the full interface has the module panel and the controls of the application instead."""
+        self.delayDisplay("Simplified and full interface")
+        widget = self.widget
+
+        self.assertFalse(widget.getFull3DSlicerInterfaceVisible())
+        self.assertFalse(widget.fullSlicerInterfaceAction.isChecked())
+        # Buttons of the viewer over the views
+        self.assertTrue(widget.topLeftWidget.visible)
+        for button in [widget.svToggleButton, widget.measurementsToggleButton, widget.crosshairVisibilityButton,
+                       widget.mprVisibilityButton, widget.layoutsButton]:
+            self.assertIs(button.parent(), widget.topLeftWidget)
+        self.assertIs(widget.ui.sequenceBrowserWidget.parent(), widget.bottomLeftWidget)
+        self.assertIs(widget.ui.sequenceBrowserSeekWidget.parent(), widget.bottomLeftWidget)
+        # Buttons in each view
+        viewWidgets = slicer.app.layoutManager().viewWidgets()
+        self.assertGreater(len(viewWidgets), 0)
+        for viewWidget in viewWidgets:
+            overlayWidget = viewWidget.findChild(qt.QWidget, "viewOverlayWidget")
+            self.assertIsNotNone(overlayWidget)
+            self.assertIsNotNone(overlayWidget.findChild(qt.QToolButton, "centerViewButton"))
+            self.assertIsNotNone(overlayWidget.findChild(qt.QToolButton, "maximizeViewButton"))
+            if isinstance(viewWidget, slicer.qMRMLThreeDWidget):
+                self.assertIsNotNone(overlayWidget.findChild(qt.QToolButton, "visibilityButton"))
+        # The module panel is hidden until a side panel is opened
+        modulePanel = slicer.util.mainWindow().findChildren("QDockWidget", "PanelDockWidget")[0]
+        self.assertFalse(modulePanel.visible)
+        self.assertFalse(widget.ui.setupCollapsibleButton.visible)
+
+        # Full interface
+        widget.setFull3DSlicerInterfaceVisible(True)
+        slicer.app.processEvents()
+        self.assertTrue(widget.getFull3DSlicerInterfaceVisible())
+        self.assertTrue(widget.fullSlicerInterfaceAction.isChecked())
+        self.assertFalse(widget.topLeftWidget.visible)
+        self.assertFalse(widget.bottomLeftWidget.visible)
+        self.assertTrue(modulePanel.visible)
+        self.assertTrue(widget.ui.setupCollapsibleButton.visible)
+        self.assertTrue(widget.ui.viewControlWidget.visible)
+
+        # Back to the simplified interface, with the button of the module panel
+        widget.ui.toggleFullInterfaceButton.click()
+        slicer.app.processEvents()
+        self.assertFalse(widget.getFull3DSlicerInterfaceVisible())
+        self.assertTrue(widget.topLeftWidget.visible)
+        self.assertFalse(modulePanel.visible)
+
+    def test_ViewLayouts(self):
+        """The view layout can be chosen, and a view can be maximized."""
+        self.delayDisplay("View layouts")
+        widget = self.widget
+        layoutManager = slicer.app.layoutManager()
+        layoutNode = layoutManager.layoutLogic().GetLayoutNode()
+
+        widget.fourUpViewAction.trigger()
+        slicer.app.processEvents()
+        self.assertEqual(layoutManager.layout, slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView)
+
+        widget.conventionalViewAction.trigger()
+        slicer.app.processEvents()
+        # The conventional layout follows the shape of the window
+        self.assertIn(layoutManager.layout, [slicer.vtkMRMLLayoutNode.SlicerLayoutConventionalView,
+                                             slicer.vtkMRMLLayoutNode.SlicerLayoutConventionalWidescreenView])
+
+        widget.fourUpViewAction.trigger()
+        slicer.app.processEvents()
+        self.assertEqual(layoutManager.layout, slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView)
+
+        # Maximize a view with the button in the view, and restore it
+        sliceWidget = layoutManager.sliceWidget("Red")
+        sliceNode = sliceWidget.mrmlSliceNode()
+        maximizeViewButton = sliceWidget.findChild(qt.QWidget, "viewOverlayWidget").findChild(qt.QToolButton, "maximizeViewButton")
+        self.assertFalse(layoutNode.IsMaximizedViewNode(sliceNode))
+        maximizeViewButton.click()
+        slicer.app.processEvents()
+        self.assertTrue(layoutNode.IsMaximizedViewNode(sliceNode))
+        maximizeViewButton.click()
+        slicer.app.processEvents()
+        self.assertFalse(layoutNode.IsMaximizedViewNode(sliceNode))
+
+    def test_CrosshairAndSliceIntersections(self):
+        """The crosshair and the slice intersections are shown and hidden with their buttons."""
+        self.delayDisplay("Crosshair and slice intersections")
+        widget = self.widget
+        crosshairNode = slicer.util.getNode("Crosshair")
+        appLogic = slicer.app.applicationLogic()
+
+        widget.crosshairVisibilityButton.setChecked(True)
+        self.assertTrue(self.logic.getCrosshairVisibility())
+        self.assertEqual(crosshairNode.GetCrosshairMode(), slicer.vtkMRMLCrosshairNode.ShowBasic)
+        widget.crosshairVisibilityButton.setChecked(False)
+        self.assertFalse(self.logic.getCrosshairVisibility())
+        self.assertEqual(crosshairNode.GetCrosshairMode(), slicer.vtkMRMLCrosshairNode.NoCrosshair)
+
+        widget.mprVisibilityButton.setChecked(True)
+        self.assertTrue(self.logic.getSliceIntersectionsVisibility())
+        self.assertTrue(appLogic.GetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesInteractive))
+        widget.mprVisibilityButton.setChecked(False)
+        self.assertFalse(self.logic.getSliceIntersectionsVisibility())
+
+        # The buttons follow what is set elsewhere
+        self.logic.setCrosshairVisibility(True)
+        self.logic.setSliceIntersectionsVisibility(True)
+        widget.updateGUIFromMRML()
+        self.assertTrue(widget.crosshairVisibilityButton.checked)
+        self.assertTrue(widget.mprVisibilityButton.checked)
+        self.logic.setCrosshairVisibility(False)
+        self.logic.setSliceIntersectionsVisibility(False)
+        widget.updateGUIFromMRML()
+        self.assertFalse(widget.crosshairVisibilityButton.checked)
+        self.assertFalse(widget.mprVisibilityButton.checked)
+
+    def test_Measurements(self):
+        """Length, area and curve length measurements are created from the measurements panel."""
+        self.delayDisplay("Measurements")
+        widget = self.widget
+        modulePanel = slicer.util.mainWindow().findChildren("QDockWidget", "PanelDockWidget")[0]
+
+        # The measurements panel is opened with its button, and closes the scene views panel
+        widget.svToggleButton.click()
+        slicer.app.processEvents()
+        self.assertTrue(modulePanel.visible)
+        self.assertTrue(widget.ui.sceneViewsWidget.visible)
+        self.assertFalse(widget.ui.measurementWidget.visible)
+        widget.measurementsToggleButton.click()
+        slicer.app.processEvents()
+        self.assertFalse(widget.svToggleButton.checked)
+        self.assertTrue(modulePanel.visible)
+        self.assertTrue(widget.ui.measurementWidget.visible)
+        self.assertFalse(widget.ui.sceneViewsWidget.visible)
+
+        widget.ui.newLengthButton.click()
+        widget.ui.newAreaButton.click()
+        widget.ui.newCurveButton.click()
+        slicer.app.processEvents()
+        lineNode = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLMarkupsLineNode")
+        areaNode = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLMarkupsClosedCurveNode")
+        curveNodes = [node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
+                      if not node.IsA("vtkMRMLMarkupsClosedCurveNode")]
+        self.assertIsNotNone(lineNode)
+        self.assertIsNotNone(areaNode)
+        self.assertEqual(len(curveNodes), 1)
+        curveNode = curveNodes[0]
+        measurementNodeIDs = [node.GetID() for node in self.parameterNode.measurementNodes]
+        self.assertEqual(measurementNodeIDs, [lineNode.GetID(), areaNode.GetID(), curveNode.GetID()])
+        # (the module names the measurements "Length" and "Area")
+        self.assertTrue(lineNode.GetMeasurement("Length").GetEnabled())
+        self.assertTrue(areaNode.GetMeasurement("Area").GetEnabled())
+        self.assertTrue(curveNode.GetMeasurement("Length").GetEnabled())
+
+        # The measurements are computed from the points that are placed
+        lineNode.AddControlPoint(0, 0, 0)
+        lineNode.AddControlPoint(30, 40, 0)
+        self.assertAlmostEqual(lineNode.GetMeasurement("Length").GetValue(), 50.0, places=3)
+        for point in [[0, 0, 0], [20, 0, 0], [20, 10, 0], [0, 10, 0]]:
+            curveNode.AddControlPoint(*point)
+        self.assertGreater(curveNode.GetMeasurement("Length").GetValue(), 39.0)
+
+        # The panel is closed with its button
+        widget.measurementsToggleButton.click()
+        slicer.app.processEvents()
+        self.assertFalse(modulePanel.visible)
+
+    def test_SequenceBrowser(self):
+        """The sequence browser controls step through the items of the chosen sequence."""
+        self.delayDisplay("Sequence browser")
+        widget = self.widget
+
+        self.assertFalse(widget.ui.sequenceBrowserWidget.visible)
+        self.assertFalse(widget.ui.sequenceBrowserSeekWidget.visible)
+
+        sequenceNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSequenceNode", "Motion")
+        sequenceNode.SetIndexName("time")
+        sequenceNode.SetIndexUnit("s")
+        for itemIndex in range(5):
+            transformNode = slicer.vtkMRMLLinearTransformNode()
+            matrix = vtk.vtkMatrix4x4()
+            matrix.SetElement(0, 3, itemIndex * 10.0)
+            transformNode.SetMatrixTransformToParent(matrix)
+            sequenceNode.SetDataNodeAtValue(transformNode, str(itemIndex))
+        browserNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSequenceBrowserNode", "Motion browser")
+        browserNode.SetAndObserveMasterSequenceNodeID(sequenceNode.GetID())
+        slicer.modules.sequences.logic().UpdateAllProxyNodes()
+        proxyNode = browserNode.GetProxyNode(sequenceNode)
+        self.assertIsNotNone(proxyNode)
+
+        # The sequence is chosen in the module panel
+        widget.ui.sequenceBrowserSelector.setCurrentNode(browserNode)
+        slicer.app.processEvents()
+        self.assertEqual(self.parameterNode.sequenceBrowserNode, browserNode)
+        self.assertTrue(widget.ui.sequenceBrowserWidget.visible)
+        self.assertTrue(widget.ui.sequenceBrowserSeekWidget.visible)
+
+        def proxyPosition():
+            matrix = vtk.vtkMatrix4x4()
+            proxyNode.GetMatrixTransformToParent(matrix)
+            return matrix.GetElement(0, 3)
+
+        playWidget = widget.ui.sequenceBrowserWidget
+        browserNode.SetSelectedItemNumber(0)
+        playWidget.pushButton_VcrNext.click()
+        self.assertEqual(browserNode.GetSelectedItemNumber(), 1)
+        self.assertAlmostEqual(proxyPosition(), 10.0)
+        playWidget.pushButton_VcrLast.click()
+        self.assertEqual(browserNode.GetSelectedItemNumber(), 4)
+        self.assertAlmostEqual(proxyPosition(), 40.0)
+        playWidget.pushButton_VcrPrevious.click()
+        self.assertEqual(browserNode.GetSelectedItemNumber(), 3)
+        playWidget.pushButton_VcrFirst.click()
+        self.assertEqual(browserNode.GetSelectedItemNumber(), 0)
+        self.assertAlmostEqual(proxyPosition(), 0.0)
+
+        # Without a sequence the controls are not shown
+        self.parameterNode.sequenceBrowserNode = None
+        slicer.app.processEvents()
+        self.assertFalse(widget.ui.sequenceBrowserWidget.visible)
+        self.assertFalse(widget.ui.sequenceBrowserSeekWidget.visible)
+
+    def test_Clipping(self):
+        """Clipping of what the chosen clip node clips, and its clipping plane, are turned on and off."""
+        self.delayDisplay("Clipping")
+        widget = self.widget
+        if not widget.clippingAvailable:
+            self.delayDisplay("Clipping is not available in this application")
+            return
+
+        sphereSource = vtk.vtkSphereSource()
+        sphereSource.SetRadius(30.0)
+        sphereSource.Update()
+        modelNode = slicer.modules.models.logic().AddModel(sphereSource.GetOutput())
+        modelDisplayNode = modelNode.GetDisplayNode()
+        planeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsPlaneNode", "Clipping plane")
+        planeNode.CreateDefaultDisplayNodes()
+        planeNode.SetCenter(0.0, 0.0, 0.0)
+        planeNode.SetNormal(0.0, 0.0, 1.0)
+        clipNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLClipNode", "Clip")
+        clipNode.AddAndObserveClippingNodeID(planeNode.GetID())
+        modelDisplayNode.SetAndObserveClipNodeID(clipNode.GetID())
+        self.assertFalse(modelDisplayNode.GetClipping())
+
+        # The clip node is chosen in the module panel
+        widget.ui.clippingNodeSelector.setCurrentNode(clipNode)
+        slicer.app.processEvents()
+        self.assertEqual(self.parameterNode.clipNode, clipNode)
+        self.assertEqual([node.GetID() for node in self.logic.getClippingNodes()], [planeNode.GetID()])
+
+        widget.onClippingButtonClicked(True)
+        self.assertTrue(self.logic.getClipping())
+        self.assertTrue(modelDisplayNode.GetClipping())
+        self.assertTrue(modelDisplayNode.GetClippingCapSurface())
+        widget.updateGUIFromMRML()
+        self.assertTrue(widget.ui.clippingButton.checked)
+        widget.onClippingButtonClicked(False)
+        self.assertFalse(self.logic.getClipping())
+        self.assertFalse(modelDisplayNode.GetClipping())
+
+        widget.onClippingPlaneVisibilityButtonClicked(False)
+        self.assertFalse(self.logic.getClippingPlaneVisibility())
+        self.assertFalse(planeNode.GetDisplayVisibility())
+        widget.onClippingPlaneVisibilityButtonClicked(True)
+        self.assertTrue(self.logic.getClippingPlaneVisibility())
+        self.assertTrue(planeNode.GetDisplayVisibility())
+        widget.updateGUIFromMRML()
+        self.assertTrue(widget.ui.clippingPlaneVisibilityButton.checked)
+
+        # The 3D view has the same in the menu of its visibility button
+        threeDWidget = slicer.app.layoutManager().threeDWidget(0)
+        visibilityButton = threeDWidget.findChild(qt.QWidget, "viewOverlayWidget").findChild(qt.QToolButton, "visibilityButton")
+        actions = {action.objectName: action for action in visibilityButton.menu().actions()}
+        actions["clippingEnabledAction"].setChecked(True)
+        self.assertTrue(modelDisplayNode.GetClipping())
+        actions["clippingEnabledAction"].setChecked(False)
+        self.assertFalse(modelDisplayNode.GetClipping())
+
+    def test_SceneViews(self):
+        """Scene views are listed in the scene views panel and are restored when chosen."""
+        self.delayDisplay("Scene views")
+        widget = self.widget
+
+        sphereSource = vtk.vtkSphereSource()
+        sphereSource.SetRadius(30.0)
+        sphereSource.Update()
+        modelNode = slicer.modules.models.logic().AddModel(sphereSource.GetOutput())
+        modelDisplayNode = modelNode.GetDisplayNode()
+
+        sceneViewsLogic = slicer.modules.sceneviews.logic()
+        modelDisplayNode.SetOpacity(1.0)
+        sceneViewsLogic.CreateSceneView("Opaque")
+        modelDisplayNode.SetOpacity(0.25)
+        sceneViewsLogic.CreateSceneView("Translucent")
+        self.assertEqual(sceneViewsLogic.GetNumberOfSceneViews(), 2)
+
+        # The scene views are listed in the module panel
+        widget.updateGUIFromMRML()
+        slicer.app.processEvents()
+        sceneViewButtons = [button for button in widget.ui.selectedNodeWidget.findChildren(qt.QPushButton)
+                            if button.text in ["Opaque", "Translucent"]]
+        self.assertEqual(sorted(button.text for button in sceneViewButtons), ["Opaque", "Translucent"])
+
+        # Choosing a scene view restores it
+        widget.onSceneViewClicked(0)
+        self.assertAlmostEqual(modelDisplayNode.GetOpacity(), 1.0)
+        widget.onSceneViewClicked(1)
+        self.assertAlmostEqual(modelDisplayNode.GetOpacity(), 0.25)
+        # The views keep the look of the simplified viewer
+        for viewNode in slicer.util.getNodesByClass("vtkMRMLViewNode"):
+            self.assertEqual(viewNode.GetBackgroundColor(), (0.0, 0.0, 0.0))
+            self.assertFalse(viewNode.GetBoxVisible())
