@@ -383,14 +383,64 @@ After conversion the ability to edit it as model will be lost (the section above
       <item row="1" column="0">
        <widget class="QLabel" name="label_4">
         <property name="text">
-         <string>Fixed points:</string>
+         <string>Fixed points (optional):</string>
         </property>
        </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="flatteningMethodLabel">
+        <property name="text">
+         <string>Method:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <layout class="QHBoxLayout" name="flatteningMethodLayout">
+        <item>
+         <widget class="QComboBox" name="flatteningMethodComboBox">
+          <property name="toolTip">
+           <string>Flattening method. ARAP (as-rigid-as-possible) preserves lengths best, which matters for a patch that is cut and sutured. The original conformal (LSCM) method preserves angles and is kept for comparison.</string>
+          </property>
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="colorByStretchCheckBox">
+          <property name="toolTip">
+           <string>Color the flattened model by local area change (blue: the flat pattern is smaller than the 3D surface, red: larger, white: no change).</string>
+          </property>
+          <property name="text">
+           <string>Color by stretch</string>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item row="3" column="0" colspan="2">
        <widget class="QPushButton" name="flattenButton">
         <property name="text">
          <string>Flatten</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="QLabel" name="flatteningResultLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="textInteractionFlags">
+         <set>Qt::TextSelectableByMouse</set>
         </property>
        </widget>
       </item>

@@ -5,6 +5,18 @@ from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
 import logging
 
+# Flattening methods offered in the GUI: (method name, display name).
+# All methods except "lscm_cli" are provided by the slicerheart_patch_flattening Python package.
+FLATTENING_METHODS = [
+  ("arap", "ARAP (length-preserving, recommended)"),
+  ("lscm_perimeter", "LSCM, perimeter-scaled"),
+  ("membrane_stvk", "Membrane (StVK)"),
+  ("lscm_cli", "LSCM (conformal, original CLI)"),
+  ]
+DEFAULT_FLATTENING_METHOD = "arap"
+FLATTENING_PACKAGE_NAME = "slicerheart_patch_flattening"
+FLATTENING_PACKAGE_URL = "https://github.com/JolleyLab/slicerheart_patch_flattening/archive/refs/heads/main.zip"
+
 #
 # BafflePlanner
 #
@@ -19,7 +31,7 @@ class BafflePlanner(ScriptedLoadableModule):
     self.parent.title = "Baffle Planner"
     self.parent.categories = ["Cardiac"]
     self.parent.dependencies = []
-    self.parent.contributors = ["Andras Lasso (PerkLab, Queen's University), Csaba Pinter (Pixel Medical)"]
+    self.parent.contributors = ["Andras Lasso (PerkLab, Queen's University), Csaba Pinter (Pixel Medical), Matthew Jolley (CHOP)"]
     self.parent.helpText = """
 This module creates a curved baffle surface from a closed curve and surface points. Details are described in paper
 <a href="https://www.sciencedirect.com/science/article/pii/S0003497521004574">
@@ -88,6 +100,11 @@ class BafflePlannerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     self.ui.radiusScalingFactorSlider.valueChanged.connect(lambda value: self.logic.setRadiusScalingFactor(value))
     self.ui.thicknessSliderWidgetPositive.valueChanged.connect(lambda value: self.logic.setSurfaceThicknessPositive(value))
     self.ui.thicknessSliderWidgetNegative.valueChanged.connect(lambda value: self.logic.setSurfaceThicknessNegative(value))
+
+    for method, displayName in FLATTENING_METHODS:
+      self.ui.flatteningMethodComboBox.addItem(displayName, method)
+    self.ui.flatteningMethodComboBox.currentIndexChanged.connect(self.onFlatteningMethodChanged)
+    self.ui.colorByStretchCheckBox.toggled.connect(self.onColorByStretchToggled)
 
     # Buttons
     self.ui.updateButton.clicked.connect(self.onUpdateButton)
@@ -224,6 +241,17 @@ class BafflePlannerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     self.ui.thicknessSliderWidgetPositive.value = self.logic.getSurfaceThicknessPositive()
     self.ui.thicknessSliderWidgetNegative.value = self.logic.getSurfaceThicknessNegative()
 
+    wasBlocked = self.ui.flatteningMethodComboBox.blockSignals(True)
+    methodIndex = self.ui.flatteningMethodComboBox.findData(self.logic.getFlatteningMethod())
+    self.ui.flatteningMethodComboBox.currentIndex = methodIndex if methodIndex >= 0 else 0
+    self.ui.flatteningMethodComboBox.blockSignals(wasBlocked)
+    self.ui.flatteningMethodComboBox.enabled = self.ui.inputCurveSelector.currentNode() is not None
+    wasBlocked = self.ui.colorByStretchCheckBox.blockSignals(True)
+    self.ui.colorByStretchCheckBox.checked = self.logic.getColorByStretch()
+    self.ui.colorByStretchCheckBox.blockSignals(wasBlocked)
+    self.ui.colorByStretchCheckBox.enabled = self.ui.inputCurveSelector.currentNode() is not None
+    self.ui.flatteningResultLabel.text = BafflePlannerLogic.getFlatteningSummary(self.logic.getOutputFlattenedModelNode())
+
     # # All the GUI updates are done
     # self._updatingParameterNodeFromGUI = False
 
@@ -262,10 +290,32 @@ class BafflePlannerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
       slicer.util.messageBox("The NURBS conversion requires the NurbsFitting module in the SlicerHeartPrivate extension. Install SlicerHeartPrivate and restart Slicer.")
       return
 
+  def onFlatteningMethodChanged(self, index):
+    self.logic.setFlatteningMethod(self.ui.flatteningMethodComboBox.itemData(index))
+
+  def onColorByStretchToggled(self, toggle):
+    self.logic.setColorByStretch(toggle)
+
+  def ensureFlatteningPackageInstalled(self):
+    """Offer to install the flattening package if the selected method needs it. Returns False if not available."""
+    if self.logic.getFlatteningMethod() == "lscm_cli" or BafflePlannerLogic.isFlatteningPackageAvailable():
+      return True
+    if not slicer.util.confirmOkCancelDisplay(
+      f"The selected flattening method requires the '{FLATTENING_PACKAGE_NAME}' Python package. Install it now?"
+      " Installation requires internet connection and takes about a minute.",
+      windowTitle="Install flattening package"):
+      return False
+    with slicer.util.tryWithErrorDisplay("Failed to install the flattening package.", waitCursor=True):
+      BafflePlannerLogic.installFlatteningPackage()
+    return BafflePlannerLogic.isFlatteningPackageAvailable()
+
   def onFlattenButton(self):
+    if not self.ensureFlatteningPackageInstalled():
+      return
     try:
       self.ui.flattenButton.enabled = False
       self.ui.flattenButton.text = "Flattening in progress..."
+      slicer.app.processEvents()
       self.logic.flattenOutputBaffleModel(self.onFlattenProgress)
     except Exception as e:
       import traceback
@@ -273,6 +323,7 @@ class BafflePlannerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
       slicer.util.errorDisplay("Error flattening baffle image: "+str(e))
     self.ui.flattenButton.text = "Flatten"
     self.ui.flattenButton.enabled = True
+    self.updateGUIFromParameterNode()
 
   def onSaveFlattenedBaffleButton(self):
     try:
@@ -739,7 +790,160 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
         closestVertices.append(closestVertexIndex)
     return closestVertices
 
+  def getFlatteningMethod(self):
+    if not self.inputCurveNode:
+      return DEFAULT_FLATTENING_METHOD
+    method = self.inputCurveNode.GetAttribute("FlatteningMethod")
+    return method if method in [m for m, _ in FLATTENING_METHODS] else DEFAULT_FLATTENING_METHOD
+
+  def setFlatteningMethod(self, method):
+    if self.inputCurveNode:
+      self.inputCurveNode.SetAttribute("FlatteningMethod", method)
+
+  def getColorByStretch(self):
+    if not self.inputCurveNode:
+      return True
+    return self.inputCurveNode.GetAttribute("FlatteningColorByStretch") != "false"
+
+  def setColorByStretch(self, enabled):
+    if self.inputCurveNode:
+      self.inputCurveNode.SetAttribute("FlatteningColorByStretch", "true" if enabled else "false")
+    flattenedModelNode = self.getOutputFlattenedModelNode()
+    if flattenedModelNode:
+      BafflePlannerLogic.setFlattenedModelColorByStretch(flattenedModelNode, enabled)
+
+  @staticmethod
+  def isFlatteningPackageAvailable():
+    try:
+      import slicerheart_patch_flattening
+      return True
+    except ImportError:
+      return False
+
+  @staticmethod
+  def installFlatteningPackage():
+    # Dependencies are installed explicitly to avoid replacing Slicer's own VTK (the package lists vtk as dependency)
+    slicer.util.pip_install(f"--no-deps {FLATTENING_PACKAGE_URL}")
+    slicer.util.pip_install("shapely pygeodesic")
+
+  @staticmethod
+  def setFlattenedModelColorByStretch(flattenedModelNode, enabled):
+    """Show local area change of the flattened pattern (1.0 = no change) with a diverging color map."""
+    displayNode = flattenedModelNode.GetDisplayNode()
+    polyData = flattenedModelNode.GetPolyData()
+    if not displayNode:
+      return
+    if not enabled or not polyData or not polyData.GetPointData().GetArray("area_ratio"):
+      displayNode.SetScalarVisibility(False)
+      return
+    displayNode.SetActiveScalar("area_ratio", vtk.vtkAssignAttribute.POINT_DATA)
+    colorNode = slicer.mrmlScene.GetFirstNodeByName("DivergingBlueRed")
+    if colorNode:
+      displayNode.SetAndObserveColorNodeID(colorNode.GetID())
+    displayNode.SetScalarRangeFlag(slicer.vtkMRMLDisplayNode.UseManualScalarRange)
+    displayNode.SetScalarRange(0.8, 1.2)
+    displayNode.SetScalarVisibility(True)
+
+  @staticmethod
+  def setFlatteningMetrics(flattenedModelNode, method, metrics):
+    """Store flattening method and error metrics as Flattening.* attributes of the flattened model node."""
+    for attributeName in flattenedModelNode.GetAttributeNames() or []:
+      if attributeName.startswith("Flattening."):
+        flattenedModelNode.RemoveAttribute(attributeName)
+    flattenedModelNode.SetAttribute("Flattening.method", method)
+    for key, value in (metrics or {}).items():
+      if isinstance(value, float):
+        value = f"{value:.6g}"
+      flattenedModelNode.SetAttribute("Flattening." + key, str(value))
+
+  @staticmethod
+  def getFlatteningSummary(flattenedModelNode):
+    """Human-readable summary of the flattening result stored in the flattened model node."""
+    if not flattenedModelNode or not flattenedModelNode.GetAttribute("Flattening.method"):
+      return ""
+    def value(key):
+      text = flattenedModelNode.GetAttribute("Flattening." + key)
+      try:
+        return float(text)
+      except (TypeError, ValueError):
+        return None
+    method = flattenedModelNode.GetAttribute("Flattening.method")
+    methodName = dict(FLATTENING_METHODS).get(method, method)
+    if value("edge_rel_err_p95_abs_pct") is None:
+      return f"Flattened with {methodName}. Error metrics are not available."
+    summary = (f"Flattened with {methodName}.\n"
+      f"Pattern size: {value('length_2d_mm'):.1f} x {value('width_2d_mm'):.1f} mm, area {value('shape_area_mm2'):.0f} mm2.\n"
+      f"Length error: {value('edge_rel_err_p95_abs_pct'):.1f} % (95th percentile of edges), "
+      f"perimeter {value('perimeter_err_pct'):+.1f} %, area {value('area_total_error_pct'):+.1f} %.")
+    flipped = value("flipped_triangles")
+    if flipped:
+      summary += f"\nWarning: {int(flipped)} triangles are folded over in the pattern."
+    return summary
+
   def flattenOutputBaffleModel(self, progressCallback=None):
+    method = self.getFlatteningMethod()
+    if method == "lscm_cli":
+      self.flattenOutputBaffleModelWithConformalTextureMapping(progressCallback)
+    else:
+      self.flattenOutputBaffleModelWithFlatteningPackage(method)
+
+  def flattenOutputBaffleModelWithFlatteningPackage(self, method):
+    """Flatten the baffle using the slicerheart_patch_flattening package.
+    Fixed points are optional: if at least two are given then they orient the pattern
+    (first point at the origin, second point along the +X axis)."""
+    if not BafflePlannerLogic.isFlatteningPackageAvailable():
+      raise ValueError(f"The '{FLATTENING_PACKAGE_NAME}' Python package is required for this flattening method."
+        f" Install it by running this command in the Python console: slicer.util.pip_install('--no-deps {FLATTENING_PACKAGE_URL}');"
+        " slicer.util.pip_install('shapely pygeodesic')")
+    from slicerheart_patch_flattening import slicer_api
+
+    flattenedModelNode = self.getOutputFlattenedModelNode()
+    if not self.getOutputBaffleModelNode() or not flattenedModelNode:
+      raise ValueError("Missing parameters to flatten baffle model")
+
+    # Flatten the thin (non-thickened) surface, see the comment in flattenOutputBaffleModelWithConformalTextureMapping
+    self.updateOutputBaffleModel()
+    thinSurfacePolyData = vtk.vtkPolyData()
+    thinSurfacePolyData.DeepCopy(self.surfacePolyDataNormalsThin.GetOutput())
+    if thinSurfacePolyData.GetNumberOfPoints() == 0:
+      raise ValueError("Baffle surface is empty")
+
+    fixedPointsNode = self.getInputFixedPointsNode()
+    fixedPointPositions = []
+    if fixedPointsNode:
+      for pointIndex in range(fixedPointsNode.GetNumberOfControlPoints()):
+        position = [0.0, 0.0, 0.0]
+        fixedPointsNode.GetNthControlPointPositionWorld(pointIndex, position)
+        fixedPointPositions.append(position)
+    fixedPointsWorld = fixedPointPositions if len(fixedPointPositions) >= 2 else None
+
+    flatPolyData, result, metrics = slicer_api.flatten_polydata(
+      thinSurfacePolyData, method=method, fixed_points_world=fixedPointsWorld, with_metrics=True)
+
+    flattenedModelNode.SetAndObservePolyData(flatPolyData)
+    flattenedModelNode.SetDisplayVisibility(True)
+    BafflePlannerLogic.setFlatteningMetrics(flattenedModelNode, method, metrics)
+    BafflePlannerLogic.setFlattenedModelColorByStretch(flattenedModelNode, self.getColorByStretch())
+
+    # Update flattened fixed points (the flattened model has the same vertex order as the thin surface)
+    flattenedFixedPointsNode = self.getOutputFlattenedFixedPointsNode()
+    if flattenedFixedPointsNode:
+      flattenedFixedPointsNode.RemoveAllControlPoints()
+      if fixedPointsNode and fixedPointPositions:
+        pointLocator = vtk.vtkPointLocator()
+        pointLocator.SetDataSet(thinSurfacePolyData)
+        pointLocator.BuildLocator()
+        bounds = thinSurfacePolyData.GetBounds()
+        modelDiameter = pow(pow(bounds[1]-bounds[0], 2)+pow(bounds[3]-bounds[2], 2)+pow(bounds[5]-bounds[4], 2), 0.5)
+        flattenedFixedPointsNode.GetDisplayNode().SetUseGlyphScale(False)
+        flattenedFixedPointsNode.GetDisplayNode().SetGlyphSize(modelDiameter*0.05)
+        flattenedFixedPointsNode.GetDisplayNode().SetTextScale(5.0)
+        for pointIndex, position in enumerate(fixedPointPositions):
+          vertexIndex = pointLocator.FindClosestPoint(position)
+          flatPosition = flatPolyData.GetPoints().GetPoint(vertexIndex)
+          flattenedFixedPointsNode.AddControlPointWorld(vtk.vtkVector3d(flatPosition), fixedPointsNode.GetNthControlPointLabel(pointIndex))
+
+  def flattenOutputBaffleModelWithConformalTextureMapping(self, progressCallback=None):
     if not hasattr(slicer.modules, 'conformaltexturemapping'):
       raise ValueError("ConformalTextureMapping module is not available. This module is provided by SlicerHeart extension."
         " If it is missing then SlicerHeart may not have been installed or built correctly for this Slicer version."
@@ -838,6 +1042,22 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
         for pointIndex, vertIdx in enumerate(closestVertexIndices):
           p = flattenedPolyDataPoints.GetPoint(vertIdx)
           flattenedFixedPointsNode.AddControlPointWorld(vtk.vtkVector3d(p), inputFixedPointsNode.GetNthControlPointLabel(pointIndex))
+
+        # Compute error metrics for comparison with the other methods (only if the flattening package is installed)
+        metrics = None
+        if BafflePlannerLogic.isFlatteningPackageAvailable():
+          try:
+            import numpy as np
+            from vtk.util.numpy_support import vtk_to_numpy
+            from slicerheart_patch_flattening.mesh import TriMesh
+            from slicerheart_patch_flattening.metrics import distortion_metrics
+            flatPoints = vtk_to_numpy(flattenedModelNode.GetPolyData().GetPoints().GetData())
+            mesh = TriMesh.from_vtk(thinSurfacePolyData)
+            if len(flatPoints) == mesh.n_vertices:
+              metrics = distortion_metrics(mesh, np.array(flatPoints[:, :2], dtype=float))
+          except Exception as e:
+            logging.warning(f"Failed to compute flattening metrics: {e}")
+        BafflePlannerLogic.setFlatteningMetrics(flattenedModelNode, "lscm_cli", metrics)
       finally:
         slicer.mrmlScene.RemoveNode(thinBaffleModelNode)
 
@@ -900,7 +1120,9 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
     # Set color and shading of flattened model and fixed points
     flattenedModelDisplayNode = flatModelNode.GetDisplayNode()
     flattenedModelOriginalColor = flattenedModelDisplayNode.GetColor()
+    flattenedModelOriginalScalarVisibility = flattenedModelDisplayNode.GetScalarVisibility()
     flattenedModelDisplayNode.SetColor(0.0, 0.0, 0.0)
+    flattenedModelDisplayNode.SetScalarVisibility(False)
 
     if fiducialsNode:
       fiducialsDisplayNode = fiducialsNode.GetDisplayNode()
@@ -984,6 +1206,7 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
 
     cameraNode.GetCamera().SetUserTransform(originalCameraUserTransform)
     flattenedModelDisplayNode.SetColor(flattenedModelOriginalColor)
+    flattenedModelDisplayNode.SetScalarVisibility(flattenedModelOriginalScalarVisibility)
     if fiducialsDisplayNode:
       fiducialsDisplayNode.SetVisibility(fiducialsOriginalVisibility)
       fiducialsDisplayNode.SetColor(fiducialsOriginalColor)
@@ -1014,6 +1237,8 @@ class BafflePlannerTest(ScriptedLoadableModuleTest):
     """
     self.setUp()
     self.test_BafflePlanner1()
+    self.setUp()
+    self.test_BafflePlannerFlattening()
 
   def test_BafflePlanner1(self):
     """ Ideally you should have several levels of tests.  At the lowest level
@@ -1029,4 +1254,69 @@ class BafflePlannerTest(ScriptedLoadableModuleTest):
 
     self.delayDisplay("Starting the test")
     logic = BafflePlannerLogic()
+    self.delayDisplay('Test passed')
+
+  def createDomeBaffle(self, logic, radius=20.0, height=6.0):
+    """Create a dome-shaped baffle from a planar circle and one surface point at the apex."""
+    import math
+    curveNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode", "TestBaffleCurve")
+    for i in range(12):
+      angle = 2 * math.pi * i / 12
+      curveNode.AddControlPoint(vtk.vtkVector3d(radius * math.cos(angle), radius * math.sin(angle), 0.0))
+    logic.setInputCurveNode(curveNode)
+    logic.getSurfacePointsNode().AddControlPoint(vtk.vtkVector3d(0.0, 0.0, height))
+    baffleModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "TestBaffle")
+    logic.setOutputBaffleModelNode(baffleModelNode)
+    logic.updateOutputBaffleModel()
+    flattenedModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "TestBaffleFlattened")
+    logic.setOutputFlattenedModelNode(flattenedModelNode)
+    return curveNode, baffleModelNode, flattenedModelNode
+
+  def test_BafflePlannerFlattening(self):
+    """Flatten a dome-shaped baffle with the flattening package (ARAP) and check size, metrics and display."""
+    if not BafflePlannerLogic.isFlatteningPackageAvailable():
+      self.skipTest(f"{FLATTENING_PACKAGE_NAME} Python package is not installed")
+    import math
+    logic = BafflePlannerLogic()
+    curveNode, baffleModelNode, flattenedModelNode = self.createDomeBaffle(logic)
+    self.assertGreater(baffleModelNode.GetPolyData().GetNumberOfPoints(), 100)
+    self.assertEqual(logic.getFlatteningMethod(), "arap")
+
+    # Flatten without fixed points (they are optional for the package methods)
+    logic.flattenOutputBaffleModel()
+    flatPolyData = flattenedModelNode.GetPolyData()
+    bounds = flatPolyData.GetBounds()
+    self.assertAlmostEqual(bounds[4], 0.0, places=6)
+    self.assertAlmostEqual(bounds[5], 0.0, places=6)
+    # The pattern of a shallow dome is a bit larger than the base circle: arc length of the dome cross-section
+    self.assertGreater(bounds[1] - bounds[0], 2 * 20.0)
+    self.assertLess(bounds[1] - bounds[0], 2 * 20.0 * 1.1)
+    self.assertEqual(flattenedModelNode.GetAttribute("Flattening.method"), "arap")
+    self.assertLess(float(flattenedModelNode.GetAttribute("Flattening.edge_rel_err_p95_abs_pct")), 5.0)
+    self.assertEqual(int(flattenedModelNode.GetAttribute("Flattening.flipped_triangles")), 0)
+    self.assertTrue(flattenedModelNode.GetDisplayNode().GetScalarVisibility())
+    self.assertEqual(flattenedModelNode.GetDisplayNode().GetActiveScalarName(), "area_ratio")
+    self.assertIn("Pattern size", BafflePlannerLogic.getFlatteningSummary(flattenedModelNode))
+
+    # Fixed points orient the pattern: first point at the origin, second along +X
+    fixedPointsNode = logic.getInputFixedPointsNode()
+    fixedPointsNode.AddControlPoint(vtk.vtkVector3d(20.0, 0.0, 0.0), "F-1")
+    fixedPointsNode.AddControlPoint(vtk.vtkVector3d(-20.0, 0.0, 0.0), "F-2")
+    logic.flattenOutputBaffleModel()
+    flattenedFixedPointsNode = logic.getOutputFlattenedFixedPointsNode()
+    self.assertEqual(flattenedFixedPointsNode.GetNumberOfControlPoints(), 2)
+    p0 = flattenedFixedPointsNode.GetNthControlPointPositionWorld(0)
+    p1 = flattenedFixedPointsNode.GetNthControlPointPositionWorld(1)
+    self.assertLess(math.hypot(p0[0], p0[1]), 1.5)
+    self.assertLess(abs(p1[1]), 1.5)
+    self.assertGreater(p1[0], 40.0)
+
+    # Color by stretch can be turned off
+    logic.setColorByStretch(False)
+    self.assertFalse(flattenedModelNode.GetDisplayNode().GetScalarVisibility())
+
+    # Switching methods is stored per baffle
+    logic.setFlatteningMethod("lscm_perimeter")
+    logic.flattenOutputBaffleModel()
+    self.assertEqual(flattenedModelNode.GetAttribute("Flattening.method"), "lscm_perimeter")
     self.delayDisplay('Test passed')
