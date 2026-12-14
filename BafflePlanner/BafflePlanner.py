@@ -6,7 +6,7 @@ from slicer.util import VTKObservationMixin
 import logging
 
 # Flattening methods offered in the GUI: (method name, display name).
-# All methods except "lscm_cli" are provided by the slicerheart_patch_flattening Python package.
+# All methods except "lscm_cli" are provided by the slicerheart_patch Python package.
 FLATTENING_METHODS = [
   ("arap", "ARAP (length-preserving, recommended)"),
   ("lscm_perimeter", "LSCM, perimeter-scaled"),
@@ -14,8 +14,7 @@ FLATTENING_METHODS = [
   ("lscm_cli", "LSCM (conformal, original CLI)"),
   ]
 DEFAULT_FLATTENING_METHOD = "arap"
-FLATTENING_PACKAGE_NAME = "slicerheart_patch_flattening"
-FLATTENING_PACKAGE_URL = "https://github.com/JolleyLab/slicerheart_patch_flattening/archive/refs/heads/main.zip"
+FLATTENING_PACKAGE_NAME = "slicerheart_patch"
 
 #
 # BafflePlanner
@@ -815,16 +814,14 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
   @staticmethod
   def isFlatteningPackageAvailable():
     try:
-      import slicerheart_patch_flattening
+      import slicerheart_patch
       return True
     except ImportError:
       return False
 
   @staticmethod
   def installFlatteningPackage():
-    # Dependencies are installed explicitly to avoid replacing Slicer's own VTK (the package lists vtk as dependency)
-    slicer.util.pip_install(f"--no-deps {FLATTENING_PACKAGE_URL}")
-    slicer.util.pip_install("shapely pygeodesic")
+    slicer.util.pip_install(FLATTENING_PACKAGE_NAME)
 
   @staticmethod
   def setFlattenedModelColorByStretch(flattenedModelNode, enabled):
@@ -888,14 +885,13 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
       self.flattenOutputBaffleModelWithFlatteningPackage(method)
 
   def flattenOutputBaffleModelWithFlatteningPackage(self, method):
-    """Flatten the baffle using the slicerheart_patch_flattening package.
+    """Flatten the baffle using the slicerheart_patch package.
     Fixed points are optional: if at least two are given then they orient the pattern
     (first point at the origin, second point along the +X axis)."""
     if not BafflePlannerLogic.isFlatteningPackageAvailable():
       raise ValueError(f"The '{FLATTENING_PACKAGE_NAME}' Python package is required for this flattening method."
-        f" Install it by running this command in the Python console: slicer.util.pip_install('--no-deps {FLATTENING_PACKAGE_URL}');"
-        " slicer.util.pip_install('shapely pygeodesic')")
-    from slicerheart_patch_flattening import slicer_api
+        f" Install it by running this command in the Python console: slicer.util.pip_install('{FLATTENING_PACKAGE_NAME}')")
+    from slicerheart_patch import vtk_api
 
     flattenedModelNode = self.getOutputFlattenedModelNode()
     if not self.getOutputBaffleModelNode() or not flattenedModelNode:
@@ -917,7 +913,7 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
         fixedPointPositions.append(position)
     fixedPointsWorld = fixedPointPositions if len(fixedPointPositions) >= 2 else None
 
-    flatPolyData, result, metrics = slicer_api.flatten_polydata(
+    flatPolyData, result, metrics = vtk_api.flatten_polydata(
       thinSurfacePolyData, method=method, fixed_points_world=fixedPointsWorld, with_metrics=True)
 
     flattenedModelNode.SetAndObservePolyData(flatPolyData)
@@ -1049,8 +1045,8 @@ class BafflePlannerLogic(ScriptedLoadableModuleLogic):
           try:
             import numpy as np
             from vtk.util.numpy_support import vtk_to_numpy
-            from slicerheart_patch_flattening.mesh import TriMesh
-            from slicerheart_patch_flattening.metrics import distortion_metrics
+            from slicerheart_patch.mesh import TriMesh
+            from slicerheart_patch.metrics import distortion_metrics
             flatPoints = vtk_to_numpy(flattenedModelNode.GetPolyData().GetPoints().GetData())
             mesh = TriMesh.from_vtk(thinSurfacePolyData)
             if len(flatPoints) == mesh.n_vertices:
