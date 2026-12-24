@@ -217,6 +217,8 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.sequenceBrowserSeekWidget.label_IndexName.hide()
         # change widget margins
+        self.ui.sequenceBrowserWidget.layout().setContentsMargins(0, 0, 0, 0)
+        self.ui.sequenceBrowserSeekWidget.layout().setContentsMargins(0, 0, 0, 0)
         labels = self.ui.sequenceBrowserSeekWidget.findChildren("QLabel")
         for label in labels:
             label.hide()
