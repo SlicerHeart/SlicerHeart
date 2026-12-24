@@ -52,7 +52,7 @@ class CartoExportWidget(ScriptedLoadableModuleWidget):
     self.firstNameLineEdit = qt.QLineEdit(self.logic.FIRST)
     self.lastNameLineEdit = qt.QLineEdit(self.logic.LAST)
     self.mrnLineEdit = qt.QLineEdit(self.logic.ID)
-    self.mrnLineEdit.setValidator(qt.QRegExpValidator(qt.QRegExp("[0-9]*"), self.mrnLineEdit))
+    self.mrnLineEdit.setValidator(qt.QRegularExpressionValidator(qt.QRegularExpression("[0-9]*"), self.mrnLineEdit))
     self.exportButton = qt.QPushButton("Export ...")
     self.exportButton.enabled = False
 
