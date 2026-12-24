@@ -178,7 +178,7 @@ class ValveBatchExportWidget(ScriptedLoadableModuleWidget):
     self.phaseSelectionWidget = qt.QWidget()
     self.phaseSelectionWidget.setLayout(qt.QGridLayout())
     self.phaseSelectionWidget.layout().setSpacing(0)
-    self.phaseSelectionWidget.layout().setMargin(0)
+    self.phaseSelectionWidget.layout().setContentsMargins(0, 0, 0, 0)
 
     maxCols = 5
     for idx, (phaseName, phaseAttributes) in enumerate(CARDIAC_CYCLE_PHASE_PRESETS.items()):

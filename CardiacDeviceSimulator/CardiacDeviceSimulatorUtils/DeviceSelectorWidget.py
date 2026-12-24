@@ -165,12 +165,12 @@ class DeviceImplantWidget(qt.QFrame, UIHelper):
   def _addPresetsCombo(self):
     self._presets = self.deviceClass.getPresets()
     self._presetCombo = qt.QComboBox()
-    self._presetCombo.sizeAdjustPolicy = qt.QComboBox.AdjustToMinimumContentsLength
+    self._presetCombo.sizeAdjustPolicy = qt.QComboBox.AdjustToMinimumContentsLengthWithIcon
     if self._presets:
       for model, properties in self._presets.items():
         values = "; ".join([properties[parameter] for parameter, attributes in self.deviceClass.getParameters().items()])
         self._presetCombo.addItem("{} | {{ {} }}".format(model, values))
-      self._presetCombo.connect("currentIndexChanged(QString)", self.onPresetSelected)
+      self._presetCombo.connect("currentTextChanged(QString)", self.onPresetSelected)
       self.layout().addRow("Presets:", self._presetCombo)
 
   def onSliderMoved(self):

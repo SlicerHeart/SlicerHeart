@@ -217,8 +217,6 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.sequenceBrowserSeekWidget.label_IndexName.hide()
         # change widget margins
-        self.ui.sequenceBrowserWidget.layout().setContentsMargins(0, 0, 0, 0)
-        self.ui.sequenceBrowserSeekWidget.layout().setContentsMargins(0, 0, 0, 0)
         labels = self.ui.sequenceBrowserSeekWidget.findChildren("QLabel")
         for label in labels:
             label.hide()
@@ -314,7 +312,6 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.topLeftWidget.setObjectName("buttonWidget")
         self.topLeftWidget.corner = OverlayWidget.TopLeft
         self.topLeftWidget.setLayout(qt.QHBoxLayout())
-        self.topLeftWidget.layout().setMargin(0)
         self.topLeftWidget.layout().setContentsMargins(qt.QMargins(0,0,0,0))
         self.topLeftWidget.layout().setSpacing(self.spacing)
         for button in topLeftButtons:
@@ -333,7 +330,6 @@ class SimplifiedViewerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.bottomLeftWidget.setObjectName("bottomLeftWidget")
         self.bottomLeftWidget.corner = OverlayWidget.BottomLeft
         self.bottomLeftWidget.setLayout(qt.QVBoxLayout())
-        self.bottomLeftWidget.layout().setMargin(0)
         self.bottomLeftWidget.layout().setContentsMargins(qt.QMargins(0,0,0,0))
         self.bottomLeftWidget.layout().setSpacing(self.spacing)
         self.bottomLeftWidget.layout().addWidget(self.ui.sequenceBrowserWidget)
